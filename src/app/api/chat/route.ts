@@ -28,6 +28,21 @@ const calculatorArgumentsSchema = z.object({
 
 const calculatorTools = ["add", "subtract", "multiply", "divide"] as const;
 
+function isAuthenticationFailure(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+
+  const message = error.message.toLowerCase();
+
+  return (
+    message.includes("authentication_error") ||
+    message.includes("invalid x-api-key") ||
+    message.includes("incorrect api key") ||
+    message.includes("401")
+  );
+}
+
 function isCalculatorOperation(value: string): value is CalculatorOperation {
   return calculatorTools.includes(value as CalculatorOperation);
 }
@@ -373,13 +388,29 @@ export async function POST(request: Request) {
 
     if (anthropicApiKey) {
       const model = process.env.ANTHROPIC_MODEL ?? "claude-sonnet-4-5";
-      reply = await runAnthropicToolOrchestratedReply(
-        anthropicApiKey,
-        model,
-        chatMessages,
-        hasPriorMathContext,
-        systemPrompt
-      );
+
+      try {
+        reply = await runAnthropicToolOrchestratedReply(
+          anthropicApiKey,
+          model,
+          chatMessages,
+          hasPriorMathContext,
+          systemPrompt
+        );
+      } catch (anthropicError) {
+        if (!openAiApiKey || !isAuthenticationFailure(anthropicError)) {
+          throw anthropicError;
+        }
+
+        const fallbackModel = process.env.OPENAI_MODEL ?? "gpt-4o-mini";
+        reply = await runOpenAiToolOrchestratedReply(
+          openAiApiKey,
+          fallbackModel,
+          chatMessages,
+          hasPriorMathContext,
+          systemPrompt
+        );
+      }
     } else if (openAiApiKey) {
       const model = process.env.OPENAI_MODEL ?? "gpt-4o-mini";
       reply = await runOpenAiToolOrchestratedReply(
